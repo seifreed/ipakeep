@@ -189,24 +189,37 @@ async fn execute_grandslam_sets_store_front_when_spd_omits_it() {
 }
 
 #[tokio::test]
-async fn execute_grandslam_rejects_account_without_purchase_token() {
-    let mut account = test_account();
-    account.password_token.clear();
+async fn execute_grandslam_merges_purchase_token_from_saved_account() {
+    // GrandSlam yields the IDMS state but no purchase token; it must be carried
+    // over from the prior App Store login so one saved account can do both
+    // commerce and provisioning, and the GrandSlam/IDMS state is preserved.
+    let mut gs_account = test_account();
+    gs_account.password_token.clear();
+    gs_account.idms_token = Some("idms-123".into());
     let mut app_store = AppStoreRepo::new();
     app_store
         .expect_authenticate_grandslam()
-        .return_once(|_, _, _| Ok(account));
-    let credentials = CredentialRepo::new();
+        .return_once(|_, _, _| Ok(gs_account));
+    let mut credentials = CredentialRepo::new();
+    let mut existing = test_account();
+    existing.password_token = "commerce-token".into();
+    credentials
+        .expect_load_account()
+        .return_once(move || Ok(Some(existing)));
+    credentials.expect_save_account().return_once(|account| {
+        assert_eq!(account.password_token, "commerce-token");
+        assert_eq!(account.idms_token.as_deref(), Some("idms-123"));
+        Ok(())
+    });
     let use_case = AuthLogin::new(app_store, credentials);
 
     let result = use_case
         .execute_grandslam("test@example.com", "password", "guid123", Some("143454-1"))
-        .await;
+        .await
+        .unwrap();
 
-    let Err(AppStoreError::AuthenticationFailed(message)) = result else {
-        panic!("expected AuthenticationFailed");
-    };
-    assert!(message.contains("purchase token"));
+    assert_eq!(result.password_token, "commerce-token");
+    assert_eq!(result.idms_token.as_deref(), Some("idms-123"));
 }
 
 #[tokio::test]

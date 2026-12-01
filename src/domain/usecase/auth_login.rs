@@ -115,10 +115,21 @@ where
         {
             account.store_front = store_front.to_string();
         }
-        if account.password_token.is_empty() {
-            return Err(AppStoreError::AuthenticationFailed(
-                "GrandSlam login did not return an App Store purchase token; retry without --grandslam".into(),
-            ));
+        // GrandSlam authentication yields the developer-portal (IDMS) state that
+        // `decrypt provision` needs, but no MZFinance purchase token (commerce).
+        // Rather than discard a good GrandSlam session, carry over the purchase
+        // token (and store front / pod) from a prior App Store login so one
+        // saved account can do both commerce and provisioning.
+        if account.password_token.is_empty()
+            && let Ok(Some(existing)) = self.credentials.load_account().await
+        {
+            account.password_token = existing.password_token;
+            if account.store_front.is_empty() {
+                account.store_front = existing.store_front;
+            }
+            if account.pod.is_empty() {
+                account.pod = existing.pod;
+            }
         }
 
         self.credentials
